@@ -1,0 +1,147 @@
+//=============================================================================
+// OPTIONS
+//=============================================================================
+OPTION, INFO=TRUE;
+OPTION, SEED=123;
+OPTION, ENABLEHDF5 = TRUE;
+OPTION, PSDUMPFREQ = 10;   
+OPTION, STATDUMPFREQ = 1;  
+OPTION, BOUNDPDESTROYFQ=10; // Delete lost particles, if any
+OPTION, AUTOPHASE=6;        
+OPTION, VERSION = 202210; 
+OPTION, EBDUMP =TRUE;
+
+
+//=============================================================================
+// GLOBAL PARAMETERS
+//=============================================================================
+REAL rf_freq             = 1.3e3;     //RF frequency. (MHz)
+REAL n_particles         = 100E3;      //Number of particles in simulation.
+REAL beam_bunch_charge = 0.001;      //Charge of bunch. (C)
+
+REAL Edes    = 1.4e-9; //initial energy in GeV
+REAL gamma   = (Edes+EMASS)/EMASS; 
+REAL beta    = sqrt(1-(1/gamma^2));
+REAL P0      = gamma*beta*EMASS;    //inital z momentum
+
+
+//=============================================================================
+// USER-DEFINED VARIABLES
+//=============================================================================
+
+// Gun parameters
+REAL monitor_length = 0.01;
+REAL gun_inj_phase = 0.0;  // RF injection phase                                            
+REAL gun_length = 0.2927;
+REAL gun_volt = 60;
+
+// Solenoid parameters
+REAL KSBF = 0.162544398;
+REAL I  = 277.3664887598364; //[A] original 264
+REAL SF = (I/440)*1.973966;
+REAL solenoid_length = 0.5;
+REAL solenoid_drift = 1.648435770157622;
+REAL solenoid_drift = 6;
+
+// Beamline parameters
+
+REAL mon1_elemedge = solenoid_length + monitor_length/2;
+REAL solenoid_drift_elemedge = solenoid_length + monitor_length;
+REAL end_of_solenoid_drift = solenoid_length + monitor_length + solenoid_drift;
+REAL mon2_elemedge = end_of_solenoid_drift + monitor_length/2;
+REAL end_of_beamline = end_of_solenoid_drift + monitor_length;
+
+
+//=============================================================================
+// ELEMENT DEFINITIONS
+//=============================================================================
+
+//------------------------------ Gun ------------------------------------------
+GUN:    RFCavity, L = gun_length , VOLT = gun_volt, ELEMEDGE = 0.0, TYPE = "STANDING",
+        FMAPFN = "DriveGun.T7", FREQ = rf_freq, LAG = (gun_inj_phase*Pi)/180.0 ; 
+        //LAG (phase) is converted to radians
+
+
+//------------------------------ Solenoids ------------------------------------
+if (OPALVERSION>15000)
+ KSBF = KSBF/1.3528; 
+
+// Buck and Focusing Solenoid
+BF: Solenoid, L = solenoid_length, ELEMEDGE=0.0, KS = KSBF,
+    FMAPFN = "BF_550.T7";
+
+if (OPALVERSION>15000)
+ SF = SF/3.2306;
+
+M:  Solenoid, L = solenoid_length , ELEMEDGE=0.0, KS = SF,
+    FMAPFN = "M_440.T7";
+
+
+//------------------------------ DEFINE ELEMENTS ------------------------------
+
+
+MON1: MONITOR, ELEMEDGE = mon1_elemedge , TYPE=TEMPORAL;
+
+DR1: DRIFT, L = solenoid_drift, ELEMEDGE = solenoid_drift_elemedge;
+
+MON2: MONITOR, ELEMEDGE = mon2_elemedge , TYPE=TEMPORAL;
+
+
+
+
+//------------------------------ DEFINE BEAM LINE ----------------------------------------------------------
+
+injector:  Line = (GUN, BF, M, MON1, DR1, MON2);
+DRIVE: Line = (injector);
+
+
+//=============================================================================
+// INITIAL DISTRIBUTION
+//=============================================================================
+Dist: DISTRIBUTION, TYPE = GAUSS,
+           	   SIGMAR     = 1e-3,
+                   TPULSEFWHM = 1e-12,
+                   TRISE      = 1e-12,
+                   TFALL      = 1e-12,
+                   NBIN       = 9,
+	           CUTOFFLONG = 3,
+                   EMISSIONSTEPS  = 100,
+                   EMISSIONMODEL  = ASTRA,
+                   EMITTED        = True,
+                   EKIN           = 0.55,
+                   WRITETOFILE    = True;
+
+
+//=============================================================================
+// FIELD SOLVER
+//=============================================================================
+FS_SC: Fieldsolver, FSTYPE = FFT, 
+            MX = 32, MY = 32, MT = 32,
+            PARFFTX = True, 
+            PARFFTY = True, 
+            PARFFTT = True,
+            BCFFTX = open, 
+            BCFFTY = open, 
+            BCFFTT = open,
+            BBOXINCR = 4, 
+            GREENSF = INTEGRATED;
+
+
+//=============================================================================
+// ELECTRON BEAM DEFINITION
+//=============================================================================
+BEAM1:  BEAM, PARTICLE = ELECTRON, pc = P0, NPART = n_particles,
+        BFREQ = rf_freq,BCURRENT = beam_bunch_charge * rf_freq, CHARGE = -1;
+
+
+//=============================================================================
+// TRACK / RUN
+//=============================================================================
+TRACK, LINE = DRIVE, BEAM = BEAM1, MAXSTEPS = 1900000, 
+    DT = {5e-12}, ZSTOP={end_of_beamline};
+
+RUN, METHOD = "PARALLEL-T", BEAM = BEAM1, 
+    FIELDSOLVER = FS_SC, DISTRIBUTION = Dist;
+ENDTRACK;
+
+Quit;
